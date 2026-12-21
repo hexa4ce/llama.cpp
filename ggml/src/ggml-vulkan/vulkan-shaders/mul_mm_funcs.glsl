@@ -529,6 +529,27 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
 
         store_a(col, k_pair, d * (FLOAT_TYPEV2(bits & 3u, (bits >> 2u) & 3u) - FLOAT_TYPEV2(1.0f)));
         store_a(col, k_pair + 1, d * (FLOAT_TYPEV2((bits >> 4u) & 3u, bits >> 6u) - FLOAT_TYPEV2(1.0f)));
+    } else if (MmTypeA == GGML_TYPE_Q3_NL) {
+        const uint idx = pos_a + col * p.stride_a / mm_load_vec_a() + row;
+        const uint k_pair = row * mm_load_vec_a() / 2;
+
+        const uint ib = idx / 16;
+        const uint iqs = idx & 0xfu;
+
+        const uint sb = iqs >> 2u;
+        const uint ls = (uint(a_q3_nl.data[ib].scales[sb >> 1u]) >> (4u * (sb & 1u))) & 0xFu;
+        const float dl = float(a_q3_nl.data[ib].d) * float(ls);
+
+        const uint lo = uint(a_q3_nl.data[ib].qs[iqs]);
+        const uint hi = (uint(a_q3_nl.data[ib].qh[iqs >> 1u]) >> (4u * (iqs & 1u))) & 0xFu;
+
+        const uint q0 = (lo & 3u) | ((hi & 1u) << 2u);
+        const uint q1 = ((lo >> 2u) & 3u) | ((hi & 2u) << 1u);
+        const uint q2 = ((lo >> 4u) & 3u) | (hi & 4u);
+        const uint q3 = (lo >> 6u) | ((hi & 8u) >> 1u);
+
+        store_a(col, k_pair, FLOAT_TYPEV2(dl * kvalues_q3nl[q0], dl * kvalues_q3nl[q1]));
+        store_a(col, k_pair + 1, FLOAT_TYPEV2(dl * kvalues_q3nl[q2], dl * kvalues_q3nl[q3]));
     } else if (MmTypeA == GGML_TYPE_Q2_K) {
         const uint idx = pos_a + col * p.stride_a / mm_load_vec_a() + row;
         const uint k_pair = row * mm_load_vec_a() / 2;

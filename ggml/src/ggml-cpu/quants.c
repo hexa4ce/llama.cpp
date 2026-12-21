@@ -31,6 +31,62 @@ void quantize_row_q2_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, in
     quantize_row_q2_0_ref(x, y, k);
 }
 
+void quantize_row_q3_nl(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    quantize_row_q3_nl_ref(x, (block_q3_nl *)y, k);
+}
+
+void ggml_vec_dot_q3_nl_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    const int qk = QK3_NL;
+    const int nb = n / qk;
+    assert(n % qk == 0);
+    assert(nrc == 1);
+    GGML_UNUSED(nrc);
+    GGML_UNUSED(bx);
+    GGML_UNUSED(by);
+    GGML_UNUSED(bs);
+
+    const block_q3_nl * GGML_RESTRICT x = vx;
+    const block_q8_0  * GGML_RESTRICT y = vy;
+
+    float sumf = 0.0f;
+    for (int i = 0; i < nb; ++i) {
+        const float dx = GGML_FP16_TO_FP32(x[i].d) * (1.0f / 2048.0f);
+        const float dy0 = GGML_FP16_TO_FP32(y[2 * i + 0].d);
+        const float dy1 = GGML_FP16_TO_FP32(y[2 * i + 1].d);
+
+        int32_t sumi0 = 0;
+        for (int sb = 0; sb < 2; ++sb) {
+            const int32_t ls = (x[i].scales[0] >> (4 * sb)) & 0xF;
+            int32_t sub = 0;
+            for (int j = 0; j < 16; ++j) {
+                const int idx = sb * 16 + j;
+                const uint8_t lo = (x[i].qs[idx >> 2] >> (2 * (idx & 3))) & 3;
+                const uint8_t hi = (x[i].qh[idx >> 3] >> (idx & 7)) & 1;
+                const uint8_t q  = lo | (hi << 2);
+                sub += (int32_t)kvalues_q3nl[q] * (int32_t)y[2 * i + 0].qs[idx];
+            }
+            sumi0 += ls * sub;
+        }
+
+        int32_t sumi1 = 0;
+        for (int sb = 2; sb < 4; ++sb) {
+            const int32_t ls = (x[i].scales[1] >> (4 * (sb - 2))) & 0xF;
+            int32_t sub = 0;
+            for (int j = 0; j < 16; ++j) {
+                const int idx = sb * 16 + j;
+                const uint8_t lo = (x[i].qs[idx >> 2] >> (2 * (idx & 3))) & 3;
+                const uint8_t hi = (x[i].qh[idx >> 3] >> (idx & 7)) & 1;
+                const uint8_t q  = lo | (hi << 2);
+                sub += (int32_t)kvalues_q3nl[q] * (int32_t)y[2 * i + 1].qs[idx - 32];
+            }
+            sumi1 += ls * sub;
+        }
+
+        sumf += dx * (dy0 * (float)sumi0 + dy1 * (float)sumi1);
+    }
+    *s = sumf;
+}
+
 void quantize_row_ptq1_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
     quantize_row_ptq1_0_ref(x, y, k);
 }

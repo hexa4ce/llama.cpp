@@ -209,6 +209,17 @@ typedef struct {
 } block_q2_0;
 static_assert(sizeof(block_q2_0) == sizeof(ggml_half) + QK2_0 / 4, "wrong q2_0 block size/padding");
 
+#define QK3_NL 64
+typedef struct {
+    ggml_half d;               // super-block scale
+    uint8_t scales[2];         // 4 x 4-bit unsigned sub-block scales (4 sub-blocks of 16)
+    uint8_t qs[QK3_NL / 4];    // low 2 bits per element (4 weights per byte)
+    uint8_t qh[QK3_NL / 8];    // high 1 bit per element (8 weights per byte)
+} block_q3_nl;
+static_assert(sizeof(block_q3_nl) == sizeof(ggml_half) + 2 + QK3_NL / 4 + QK3_NL / 8, "wrong q3_nl block size/padding");
+
+static const int8_t kvalues_q3nl[8] = {-127, -79, -45, -14, 14, 45, 79, 127};
+
 #define QK4_0 32
 typedef struct {
     ggml_half d;           // delta

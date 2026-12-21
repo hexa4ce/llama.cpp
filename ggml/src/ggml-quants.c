@@ -2120,6 +2120,188 @@ size_t quantize_q1_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, 
     return nrow * row_size;
 }
 
+
+static inline int best_index_q3nl(const float * GGML_RESTRICT mid, float x) {
+    int l = 7;
+    for (int k = 0; k < 7; ++k) l -= (x < mid[k]);
+    return l;
+}
+
+static void quantize_row_q3_nl_impl(const float * GGML_RESTRICT x, block_q3_nl * GGML_RESTRICT y, int64_t n_per_row, const float * quant_weights) {
+    static const int qk = QK3_NL;
+    assert(n_per_row % qk == 0);
+    const int nb = (int)(n_per_row / qk);
+
+    static const float cvals[8] = {
+        -127.0f / 2048.0f, -79.0f / 2048.0f, -45.0f / 2048.0f, -14.0f / 2048.0f,
+          14.0f / 2048.0f,  45.0f / 2048.0f,  79.0f / 2048.0f, 127.0f / 2048.0f
+    };
+    static const float cmids[7] = {
+        -103.0f / 2048.0f, -62.0f / 2048.0f, -29.5f / 2048.0f,
+           0.0f,
+          29.5f / 2048.0f,  62.0f / 2048.0f, 103.0f / 2048.0f
+    };
+    const float cmax = 127.0f / 2048.0f;
+
+    float sum_x2 = 0.0f;
+    for (int64_t j = 0; j < n_per_row; ++j) sum_x2 += x[j] * x[j];
+    const float sigma2 = 2.0f * sum_x2 / (float)n_per_row;
+
+    for (int i = 0; i < nb; ++i) {
+        const float * xb_all = x + (int64_t)i * qk;
+        const float * qw_all = quant_weights ? (quant_weights + (int64_t)i * qk) : NULL;
+
+        float s_opt[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float w_sub[4][16];
+
+        for (int sb = 0; sb < 4; ++sb) {
+            const float * xb = xb_all + sb * 16;
+            float amax = 0.0f;
+            for (int j = 0; j < 16; ++j) {
+                float ax = fabsf(xb[j]);
+                if (ax > amax) amax = ax;
+                if (qw_all) {
+                    w_sub[sb][j] = qw_all[sb * 16 + j] * sqrtf(sigma2 + xb[j] * xb[j]);
+                } else {
+                    w_sub[sb][j] = sqrtf(sigma2 + xb[j] * xb[j]);
+                }
+            }
+            if (amax < 1e-12f) {
+                s_opt[sb] = 0.0f;
+                continue;
+            }
+            float s_init = amax / cmax;
+            float best_err = 1e38f;
+            float best_s = s_init;
+
+            for (int t = 0; t < 13; ++t) {
+                float mult = 0.55f + 0.05f * (float)t;
+                float s_cand = s_init * mult;
+                float inv_s = 1.0f / s_cand;
+                float sum_wxc = 0.0f, sum_wc2 = 0.0f;
+                uint8_t qtmp[16];
+                for (int j = 0; j < 16; ++j) {
+                    int q = best_index_q3nl(cmids, xb[j] * inv_s);
+                    qtmp[j] = (uint8_t)q;
+                    float c = cvals[q];
+                    float w = w_sub[sb][j];
+                    sum_wxc += w * xb[j] * c;
+                    sum_wc2 += w * c * c;
+                }
+                if (sum_wc2 <= 0.0f) continue;
+                float s_ref = sum_wxc / sum_wc2;
+                if (s_ref <= 0.0f) s_ref = s_cand;
+                float err = 0.0f;
+                for (int j = 0; j < 16; ++j) {
+                    float diff = xb[j] - s_ref * cvals[qtmp[j]];
+                    err += w_sub[sb][j] * diff * diff;
+                }
+                if (err < best_err) {
+                    best_err = err;
+                    best_s = s_ref;
+                }
+            }
+            s_opt[sb] = best_s;
+        }
+
+        float s_max = 0.0f;
+        for (int sb = 0; sb < 4; ++sb) {
+            if (s_opt[sb] > s_max) s_max = s_opt[sb];
+        }
+
+        memset(y[i].qs, 0, sizeof(y[i].qs));
+        memset(y[i].qh, 0, sizeof(y[i].qh));
+        if (s_max <= 0.0f) {
+            y[i].d = GGML_FP32_TO_FP16(0.0f);
+            y[i].scales[0] = 0;
+            y[i].scales[1] = 0;
+            continue;
+        }
+
+        float best_blk_err = 1e38f;
+        ggml_half best_d_fp16 = GGML_FP32_TO_FP16(s_max / 15.0f);
+        uint8_t best_ls[4] = {0, 0, 0, 0};
+
+        for (int dt = 0; dt < 5; ++dt) {
+            float d_cand = (s_max / 15.0f) * (0.94f + 0.03f * (float)dt);
+            ggml_half d_h = GGML_FP32_TO_FP16(d_cand);
+            float d_f = GGML_FP16_TO_FP32(d_h);
+            if (d_f <= 0.0f) continue;
+            uint8_t ls_cand[4];
+            float blk_err = 0.0f;
+            for (int sb = 0; sb < 4; ++sb) {
+                int l = (int)lrintf(s_opt[sb] / d_f);
+                if (l < 0) l = 0;
+                if (l > 15) l = 15;
+                if (s_opt[sb] > 0.0f && l == 0) l = 1;
+                ls_cand[sb] = (uint8_t)l;
+                float dl = d_f * (float)l;
+                float inv_dl = dl > 0.0f ? (1.0f / dl) : 0.0f;
+                const float * xb = xb_all + sb * 16;
+                for (int j = 0; j < 16; ++j) {
+                    int q = (dl > 0.0f) ? best_index_q3nl(cmids, xb[j] * inv_dl) : 3;
+                    float diff = xb[j] - dl * cvals[q];
+                    blk_err += w_sub[sb][j] * diff * diff;
+                }
+            }
+            if (blk_err < best_blk_err) {
+                best_blk_err = blk_err;
+                best_d_fp16 = d_h;
+                for (int sb = 0; sb < 4; ++sb) best_ls[sb] = ls_cand[sb];
+            }
+        }
+
+        y[i].d = best_d_fp16;
+        y[i].scales[0] = (uint8_t)((best_ls[0] & 0xF) | ((best_ls[1] & 0xF) << 4));
+        y[i].scales[1] = (uint8_t)((best_ls[2] & 0xF) | ((best_ls[3] & 0xF) << 4));
+
+        const float d_f = GGML_FP16_TO_FP32(best_d_fp16);
+        for (int sb = 0; sb < 4; ++sb) {
+            const float dl = d_f * (float)best_ls[sb];
+            const float inv_dl = dl > 0.0f ? (1.0f / dl) : 0.0f;
+            const float * xb = xb_all + sb * 16;
+            for (int j = 0; j < 16; ++j) {
+                int idx = sb * 16 + j;
+                int q = (dl > 0.0f) ? best_index_q3nl(cmids, xb[j] * inv_dl) : 3;
+                y[i].qs[idx >> 2] |= (uint8_t)((q & 3) << (2 * (idx & 3)));
+                y[i].qh[idx >> 3] |= (uint8_t)(((q >> 2) & 1) << (idx & 7));
+            }
+        }
+    }
+}
+
+void quantize_row_q3_nl_ref(const float * GGML_RESTRICT x, block_q3_nl * GGML_RESTRICT y, int64_t k) {
+    quantize_row_q3_nl_impl(x, y, k, NULL);
+}
+
+void dequantize_row_q3_nl(const block_q3_nl * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
+    static const int qk = QK3_NL;
+    assert(k % qk == 0);
+    const int nb = (int)(k / qk);
+    for (int i = 0; i < nb; ++i) {
+        const float d = GGML_FP16_TO_FP32(x[i].d) * (1.0f / 2048.0f);
+        for (int sb = 0; sb < 4; ++sb) {
+            const uint8_t ls = (x[i].scales[sb >> 1] >> (4 * (sb & 1))) & 0xF;
+            const float dl = d * (float)ls;
+            for (int j = 0; j < 16; ++j) {
+                const int idx = sb * 16 + j;
+                const uint8_t lo = (x[i].qs[idx >> 2] >> (2 * (idx & 3))) & 3;
+                const uint8_t hi = (x[i].qh[idx >> 3] >> (idx & 7)) & 1;
+                const uint8_t q  = lo | (hi << 2);
+                y[(int64_t)i * qk + idx] = dl * (float)kvalues_q3nl[q];
+            }
+        }
+    }
+}
+
+size_t quantize_q3_nl(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrow, int64_t n_per_row, const float * quant_weights) {
+    const size_t row_size = ggml_row_size(GGML_TYPE_Q3_NL, n_per_row);
+    for (int64_t row = 0; row < nrow; ++row) {
+        quantize_row_q3_nl_impl(src + row * n_per_row, (block_q3_nl *)((char *)dst + row * row_size), n_per_row, quant_weights);
+    }
+    return nrow * row_size;
+}
+
 size_t quantize_q2_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrow, int64_t n_per_row, const float * quant_weights) {
     if (!quant_weights) {
         quantize_row_q2_0_ref(src, dst, (int64_t)nrow*n_per_row);
@@ -5730,6 +5912,10 @@ bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbyte
         case GGML_TYPE_Q2_0:
             {
                 VALIDATE_ROW_DATA_D_F16_IMPL(block_q2_0, data, nb);
+            } break;
+        case GGML_TYPE_Q3_NL:
+            {
+                VALIDATE_ROW_DATA_D_F16_IMPL(block_q3_nl, data, nb);
             } break;
         case GGML_TYPE_Q4_0:
             {

@@ -59,7 +59,7 @@ layout (constant_id = 6) const uint subgroup_size = 32;
 uint mm_quant_k() {
     // Use ternary expressions instead of a switch to keep qk as a specialization-constant expression.
     return (MmTypeA == GGML_TYPE_Q1_0) ? 128u :
-           (MmTypeA == GGML_TYPE_Q2_0) ?  64u :
+           (MmTypeA == GGML_TYPE_Q2_0 || MmTypeA == GGML_TYPE_Q3_NL) ?  64u :
           ((MmTypeA == GGML_TYPE_Q4_0 || MmTypeA == GGML_TYPE_Q4_1 ||
             MmTypeA == GGML_TYPE_Q5_0 || MmTypeA == GGML_TYPE_Q5_1 ||
             MmTypeA == GGML_TYPE_Q8_0) ? 32u : 256u);
@@ -173,6 +173,7 @@ float16_t mmDecodeA(const in decodeBufA bl_in, const in uint blockCoords[2], con
     switch (MmTypeA) {
     case GGML_TYPE_Q1_0:  return dequantFuncQ1_0 (decodeBufQ1_0 (bl_in), blockCoords, coordInBlock);
     case GGML_TYPE_Q2_0:  return dequantFuncQ2_0 (decodeBufQ2_0 (bl_in), blockCoords, coordInBlock);
+    case GGML_TYPE_Q3_NL: return dequantFuncQ3_NL(decodeBufQ3_NL(bl_in), blockCoords, coordInBlock);
     case GGML_TYPE_Q4_0:  return dequantFuncQ4_0 (decodeBufQ4_0 (bl_in), blockCoords, coordInBlock);
     case GGML_TYPE_Q4_1:  return dequantFuncQ4_1 (decodeBufQ4_1 (bl_in), blockCoords, coordInBlock);
     case GGML_TYPE_Q5_0:  return dequantFuncQ5_0 (decodeBufQ5_0 (bl_in), blockCoords, coordInBlock);
@@ -192,6 +193,7 @@ f16vec4 mmDecodeA_v(const in decodeBufA bl_in, const in uint blockCoords[2], con
     switch (MmTypeA) {
     case GGML_TYPE_Q1_0:  return dequantFuncQ1_0_v (decodeBufQ1_0 (bl_in), blockCoords, coordInBlock);
     case GGML_TYPE_Q2_0:  return dequantFuncQ2_0_v (decodeBufQ2_0 (bl_in), blockCoords, coordInBlock);
+    case GGML_TYPE_Q3_NL: return dequantFuncQ3_NL_v(decodeBufQ3_NL(bl_in), blockCoords, coordInBlock);
     case GGML_TYPE_Q4_0:  return dequantFuncQ4_0_v (decodeBufQ4_0 (bl_in), blockCoords, coordInBlock);
     case GGML_TYPE_Q4_1:  return dequantFuncQ4_1_v (decodeBufQ4_1 (bl_in), blockCoords, coordInBlock);
     case GGML_TYPE_Q5_0:  return dequantFuncQ5_0_v (decodeBufQ5_0 (bl_in), blockCoords, coordInBlock);

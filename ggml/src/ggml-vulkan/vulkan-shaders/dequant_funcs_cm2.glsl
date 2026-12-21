@@ -66,6 +66,36 @@ f16vec4 dequantFuncQ2_0_v(const in decodeBufQ2_0 bl, const in uint blockCoords[2
     return f16vec4((vec4(bits & 3u, (bits >> 2u) & 3u, (bits >> 4u) & 3u, bits >> 6u) - 1.0f) * float(d));
 }
 
+layout(buffer_reference, std430, buffer_reference_align = 2) buffer decodeBufQ3_NL {
+   readonly block_q3_nl block;
+};
+
+float16_t dequantFuncQ3_NL(const in decodeBufQ3_NL bl, const in uint blockCoords[2], const in uint coordInBlock[2])
+{
+    const uint idx = coordInBlock[1];
+    const uint sb = idx >> 4u;
+    const uint ls = (uint(bl.block.scales[sb >> 1u]) >> (4u * (sb & 1u))) & 0xFu;
+    const uint lo = (uint(bl.block.qs[idx >> 2u]) >> (2u * (idx & 3u))) & 3u;
+    const uint hi = (uint(bl.block.qh[idx >> 3u]) >> (idx & 7u)) & 1u;
+    const uint q  = lo | (hi << 2u);
+    return float16_t(float(bl.block.d) * float(ls) * kvalues_q3nl[q]);
+}
+
+f16vec4 dequantFuncQ3_NL_v(const in decodeBufQ3_NL bl, const in uint blockCoords[2], const in uint coordInBlock[2])
+{
+    const uint idx = coordInBlock[1];
+    const uint sb = idx >> 4u;
+    const uint ls = (uint(bl.block.scales[sb >> 1u]) >> (4u * (sb & 1u))) & 0xFu;
+    const float dl = float(bl.block.d) * float(ls);
+    const uint lo = uint(bl.block.qs[idx >> 2u]);
+    const uint hi = (uint(bl.block.qh[idx >> 3u]) >> (idx & 4u)) & 0xFu;
+    const uint q0 = (lo & 3u) | ((hi & 1u) << 2u);
+    const uint q1 = ((lo >> 2u) & 3u) | ((hi & 2u) << 1u);
+    const uint q2 = ((lo >> 4u) & 3u) | (hi & 4u);
+    const uint q3 = (lo >> 6u) | ((hi & 8u) >> 1u);
+    return f16vec4(dl * vec4(kvalues_q3nl[q0], kvalues_q3nl[q1], kvalues_q3nl[q2], kvalues_q3nl[q3]));
+}
+
 layout(buffer_reference, std430, buffer_reference_align = 2) buffer decodeBufQ4_0 {
    readonly block_q4_0_packed16 block;
 };
