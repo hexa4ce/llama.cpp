@@ -1,3 +1,5 @@
+> **Q3_NL Fork Notice:** This fork adds the custom `Q3_NL` (3.50 bits per weight) quantization type for CPU and Vulkan. `feat/iq3-nl` is the default branch (`master` stays clean as the upstream mirror), so a plain `git clone https://github.com/hexa4ce/llama.cpp` gets the `Q3_NL` build directly. See **[README-Q3_NL.md](README-Q3_NL.md)** for Linux/Windows Vulkan build and launch instructions.
+
 # llama.cpp
 
 ![llama.cpp](https://raw.githubusercontent.com/ggml-org/llama-brand/refs/heads/master/logo/svg/cover/llama-cpp/cover-llama-cpp-dark.svg)
