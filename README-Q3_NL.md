@@ -1,6 +1,8 @@
 # llama.cpp with Q3_NL
 
-Fork of [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) adding one quantization type. Not intended for upstream.
+Fork of [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) adding the `Q3_NL` quantization type. Not intended for upstream.
+
+`feat/iq3-nl` is the default branch of this repo (`master` is kept clean as the upstream mirror), so a plain `git clone https://github.com/hexa4ce/llama.cpp` checks out the `Q3_NL` branch automatically.
 
 ## What Q3_NL is
 - `GGML_TYPE_Q3_NL = 44`, block size `QK3_NL = 64`, 28 bytes per block = **3.50 bits per weight**.
@@ -8,33 +10,38 @@ Fork of [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) adding one q
 - Supported on CPU and Vulkan (dequant, mat-vec and mat-mul, including the cooperative-matrix paths).
 
 ## Build (Vulkan)
-Linux:
-```
-git clone -b feat/iq3-nl https://github.com/hexa4ce/llama.cpp
+
+**Linux:**
+```bash
+git clone https://github.com/hexa4ce/llama.cpp
 cd llama.cpp
 cmake -B build-vulkan -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build-vulkan --target llama-server -j
 ```
-Windows (Vulkan SDK + Visual Studio installed):
-```
-git clone -b feat/iq3-nl https://github.com/hexa4ce/llama.cpp
+
+**Windows** (PowerShell, with Vulkan SDK + Visual Studio installed):
+```powershell
+git clone https://github.com/hexa4ce/llama.cpp
 cd llama.cpp
 cmake -B build-vulkan -DGGML_VULKAN=ON
 cmake --build build-vulkan --config Release --target llama-server -j
 ```
 
 ## Driver
-- Windows: recent AMD Adrenalin.
-- Linux: Mesa 26.1 or newer, so RDNA 4 exposes `VK_KHR_cooperative_matrix` (prefill is about 2x faster than on Mesa 25).
+- **Windows:** recent AMD Adrenalin.
+- **Linux:** Mesa 26.1 or newer, so RDNA 4 exposes `VK_KHR_cooperative_matrix` (prefill is about 2x faster than on Mesa 25).
 
-## Run: cascade-3-heretic-Q3_NL.gguf on a 16 GB RX 9070 XT, 512k context
-Linux:
-```
+## Run: `cascade-3-heretic-Q3_NL.gguf` on a 16 GB RX 9070 XT (512k context)
+
+**Linux:**
+```bash
 GGML_VK_ALLOW_GRAPHICS_QUEUE=1 ./build-vulkan/bin/llama-server -m cascade-3-heretic-Q3_NL.gguf -ngl 99 -fit off -c 524288 -np 1 -b 4096 -ub 1024 -fa on -ctk q8_0 -ctv q8_0 --jinja
 ```
-Windows (PowerShell):
-```
+
+**Windows (PowerShell):**
+```powershell
 $env:GGML_VK_ALLOW_GRAPHICS_QUEUE=1
 .\build-vulkan\bin\Release\llama-server.exe -m cascade-3-heretic-Q3_NL.gguf -ngl 99 -fit off -c 524288 -np 1 -b 4096 -ub 1024 -fa on -ctk q8_0 -ctv q8_0 --jinja
 ```
-Uses about 15.2 GiB of VRAM.
+
+Uses about 15.2 GiB (16.3 GB decimal) of VRAM.
